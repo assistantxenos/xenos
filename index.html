@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="Assistant">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0f1115">
-<title>Assistant – voice test v2</title>
+<title>Assistant – voice test v3</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -37,32 +37,29 @@
   label.f { display: block; font-size: 13px; color: #9aa0a6; margin-top: 8px; }
   .heard { font-size: 15px; margin-top: 8px; padding-left: 18px; }
   .heard li { margin: 2px 0; }
-  #log { font: 12px/1.4 ui-monospace, Menlo, monospace; color: #9aa0a6; white-space: pre-wrap; max-height: 220px; overflow: auto; }
+  #log { font: 12px/1.4 ui-monospace, Menlo, monospace; color: #9aa0a6; white-space: pre-wrap; max-height: 260px; overflow: auto; }
   .tip { font-size: 13px; color: #9aa0a6; }
 </style>
 </head>
 <body>
-<h1>Voice test v2</h1>
-<p class="sub">Open this from the home screen. Do <b>not</b> touch the screen until section 1 is finished.</p>
+<h1>Voice test v3</h1>
+<p class="sub">Open from the home screen with AirPods in and Spotify paused. Don't touch the screen until section 1 tells you to.</p>
 
 <div class="card">
-  <h2>0 · Your setup</h2>
-  <div class="row"><span class="icon" id="i-mode">⏳</span><span class="label">Opened from home screen<span class="detail" id="d-mode"></span></span></div>
-</div>
-
-<div class="card">
-  <h2>1 · Open and talk (no tapping!)</h2>
-  <p class="tip">When it says "Speak now", say any sentence. It then tries to read your sentence back out loud, without you touching anything.</p>
+  <h2>1 · Hands-free start</h2>
   <div class="big" id="prompt">Starting…</div>
-  <div class="row"><span class="icon" id="i-openMic">⏳</span><span class="label">Started listening by itself<span class="detail" id="d-openMic"></span></span></div>
-  <div class="row"><span class="icon" id="i-openHeard">⚪</span><span class="label">Heard your sentence<span class="detail" id="d-openHeard"></span></span></div>
-  <div class="row"><span class="icon" id="i-openReply">⚪</span><span class="label">Spoke the answer without a tap<span class="detail" id="d-openReply"></span></span></div>
-  <p class="tip">Timed out or went wrong? Close the app fully (swipe it away) and open it again. "Reload" doesn't count, because that's a tap.</p>
+  <div class="row"><span class="icon" id="i-mode">⏳</span><span class="label">Opened from home screen<span class="detail" id="d-mode"></span></span></div>
+  <div class="row"><span class="icon" id="i-autoArm">⏳</span><span class="label">AirPods ready without a tap<span class="detail" id="d-autoArm"></span></span></div>
+  <div class="row"><span class="icon" id="i-press">⚪</span><span class="label">AirPods squeeze received<span class="detail" id="d-press"></span></span></div>
+  <div class="row"><span class="icon" id="i-unlock">⚪</span><span class="label">Allowed to talk<span class="detail" id="d-unlock"></span></span></div>
+  <div class="row"><span class="icon" id="i-loop">⚪</span><span class="label">Listened and answered<span class="detail" id="d-loop"></span></span></div>
+  <button id="btn-unlock">Tap to unlock (only if the squeeze did nothing)</button>
+  <p class="tip">After it answers, squeeze again to do another round. Each round: squeeze → "Yes?" → say a sentence → it repeats it.</p>
 </div>
 
 <div class="card">
   <h2>2 · Name tester</h2>
-  <p class="tip">Tap the button, wait for "Speak now", then say the sentence. Repeat about 10 times. You can change the name to test others.</p>
+  <p class="tip">Tap Listen, wait for "Speak now", then say the sentence. Repeat about 10 times.</p>
   <label class="f" for="name">Name</label>
   <input id="name" value="Jarvis" autocomplete="off" autocapitalize="words">
   <label class="f" for="variants">Also accept (sound-alikes, comma separated)</label>
@@ -92,13 +89,12 @@
   const results = {};
   const logLines = [];
   const t0 = performance.now();
+  const now = () => ((performance.now() - t0) / 1000).toFixed(1);
 
   function log(msg) {
-    const line = `[${((performance.now() - t0) / 1000).toFixed(1)}s] ${msg}`;
-    logLines.push(line);
-    $("log").textContent = logLines.slice(-80).join("\n");
+    logLines.push(`[${now()}s] ${msg}`);
+    $("log").textContent = logLines.slice(-100).join("\n");
   }
-
   function set(key, status, detail) {
     const icons = { ok: "✅", fail: "❌", warn: "⚠️", wait: "⏳", idle: "⚪" };
     $("i-" + key).textContent = icons[status] || status;
@@ -106,129 +102,186 @@
     results[key] = { status, detail: detail || "" };
     log(`${key}: ${status}${detail ? " – " + detail : ""}`);
   }
+  const prompt = (t) => { $("prompt").textContent = t; };
 
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const hasSynth = "speechSynthesis" in window;
 
-  function speak(text, timeoutMs = 3000) {
+  // ---------- speech out ----------
+  // Only call this after the page is allowed to talk, so nothing gets stuck in the queue.
+  function speak(text) {
     return new Promise((resolve) => {
-      if (!hasSynth) return resolve({ ok: false, why: "no speechSynthesis" });
+      if (!hasSynth) return resolve(false);
       let started = false, done = false;
       const u = new SpeechSynthesisUtterance(text);
       u.lang = "en-US";
-      const finish = (r) => { if (!done) { done = true; resolve(r); } };
+      const finish = (v) => { if (!done) { done = true; resolve(v); } };
       u.onstart = () => { started = true; };
-      u.onend = () => finish({ ok: started, why: started ? "spoke" : "ended without starting" });
-      u.onerror = (e) => finish({ ok: false, why: "error: " + e.error });
-      setTimeout(() => { if (!started) { speechSynthesis.cancel(); finish({ ok: false, why: "blocked (never started)" }); } }, timeoutMs);
-      setTimeout(() => finish({ ok: started, why: started ? "spoke" : "timeout" }), timeoutMs + 10000);
+      u.onend = () => finish(started);
+      u.onerror = (e) => { log("speak error: " + e.error); finish(false); };
+      setTimeout(() => { if (!started) { log("speak: never started, cancelling"); speechSynthesis.cancel(); finish(false); } }, 3000);
+      setTimeout(() => finish(started), 15000);
       speechSynthesis.speak(u);
     });
   }
 
-  // Listens once. Calls onStart when the mic is live, resolves with
-  // { started, alts, error } when recognition ends.
-  function listenOnce({ lang = "en-US", onStart } = {}) {
+  // ---------- speech in, with every mic event logged ----------
+  let activeRec = null;
+  function listenOnce({ lang = "en-US", tag = "mic", onStart } = {}) {
     return new Promise((resolve) => {
       if (!Recognition) return resolve({ started: false, error: "no SpeechRecognition" });
+      if (activeRec) { try { activeRec.abort(); } catch (_) {} }
       const r = new Recognition();
+      activeRec = r;
       r.lang = lang; r.interimResults = false; r.maxAlternatives = 5; r.continuous = false;
       const out = { started: false, alts: null, error: null };
       let done = false;
-      const finish = () => { if (!done) { done = true; resolve(out); } };
-      r.onstart = () => { out.started = true; if (onStart) onStart(); };
-      r.onresult = (e) => { out.alts = Array.from(e.results[0]).map((a) => a.transcript.trim()); };
-      r.onerror = (e) => { out.error = e.error; };
-      r.onend = finish;
+      const finish = () => { if (!done) { done = true; if (activeRec === r) activeRec = null; resolve(out); } };
+      ["audiostart", "soundstart", "speechstart", "speechend", "soundend", "audioend", "nomatch"].forEach((ev) =>
+        r.addEventListener(ev, () => log(`${tag}: ${ev}`)));
+      r.onstart = () => { out.started = true; log(`${tag}: start`); if (onStart) onStart(); };
+      r.onresult = (e) => {
+        out.alts = Array.from(e.results[0]).map((a) => a.transcript.trim());
+        log(`${tag}: result "${out.alts[0]}"`);
+      };
+      r.onerror = (e) => { out.error = e.error; log(`${tag}: error ${e.error}`); };
+      r.onend = () => { log(`${tag}: end`); finish(); };
       setTimeout(() => { if (!out.started) { out.error = out.error || "never started"; try { r.abort(); } catch (_) {} finish(); } }, 5000);
-      setTimeout(() => { try { r.abort(); } catch (_) {} finish(); }, 20000);
+      setTimeout(() => { if (!done) { log(`${tag}: stopping after 20s`); try { r.abort(); } catch (_) {} finish(); } }, 20000);
       try { r.start(); } catch (err) { out.error = "start threw: " + err.message; finish(); }
     });
   }
 
-  // ---------- 0: setup ----------
-  const standalone = window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
-  set("mode", standalone ? "ok" : "warn", standalone ? "Running as home-screen app" : "Running in a Safari tab – please open from the home screen");
+  // ---------- silent audio so the AirPods button comes to this page ----------
+  function silentAudioUrl(seconds = 4, rate = 8000) {
+    const n = seconds * rate;
+    const buf = new ArrayBuffer(44 + n * 2);
+    const v = new DataView(buf);
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE");
+    str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    str(36, "data"); v.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, (Math.random() * 3 - 1.5) | 0, true);
+    return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+  }
+  const audio = new Audio(silentAudioUrl());
+  audio.loop = true;
+  let armed = false;
 
-  // ---------- 1: open and talk ----------
-  let tapped = false;
-  const markTap = () => { if (!tapped) { tapped = true; log("screen was touched"); } };
-  document.addEventListener("pointerdown", markTap, { capture: true, once: true });
-
-  async function openAndTalk() {
-    set("openMic", "wait", "starting the mic…");
-    const res = await listenOnce({
-      onStart: () => {
-        $("prompt").textContent = "🎙 Speak now";
-        set("openMic", tapped ? "warn" : "ok", tapped ? "mic started, but the screen was touched first" : "mic started with no tap");
+  async function arm(how) {
+    try {
+      await audio.play();
+      if ("mediaSession" in navigator) {
+        navigator.mediaSession.metadata = new MediaMetadata({ title: "Assistant", artist: "Squeeze to talk" });
+        navigator.mediaSession.playbackState = "playing";
+        ["play", "pause", "stop", "nexttrack", "previoustrack"].forEach((a) => {
+          try { navigator.mediaSession.setActionHandler(a, () => onSqueeze(a)); } catch (_) {}
+        });
       }
-    });
-    if (!res.started) {
-      $("prompt").textContent = "Mic didn't start";
-      set("openMic", "fail", "error: " + res.error);
-      return;
+      armed = true;
+      return { ok: true, why: `silent audio playing (${how})` };
+    } catch (err) {
+      return { ok: false, why: `${how}: ${err.name}` };
     }
-    if (!res.alts) {
-      $("prompt").textContent = "Heard nothing";
-      set("openHeard", "fail", "nothing heard (" + (res.error || "ended") + ") – close the app and try again");
-      return;
-    }
-    set("openHeard", "ok", `"${res.alts[0]}"`);
-    const touchedBefore = tapped;
-    $("prompt").textContent = "🔊 Trying to answer…";
-    const s = await speak("You said: " + res.alts[0], 3000);
-    if (touchedBefore) set("openReply", s.ok ? "warn" : "fail", (s.ok ? "spoke" : s.why) + ", but the screen was touched, so this doesn't count");
-    else set("openReply", s.ok ? "ok" : "fail", s.ok ? "spoke with no tap at all" : s.why);
-    $("prompt").textContent = s.ok ? "Done ✅" : "Couldn't speak ❌";
   }
-  setTimeout(openAndTalk, 600);
 
-  // ---------- 2: name tester ----------
-  let tries = 0, hits = 0, busy = false;
+  // ---------- one conversation round ----------
+  let talkAllowed = false, busy = false, presses = 0, rounds = 0;
+  async function round(trigger) {
+    if (busy) { log("round skipped: already busy"); return; }
+    busy = true;
+    prompt("🔊 Yes?");
+    const spoke = await speak("Yes?");
+    if (!talkAllowed) {
+      talkAllowed = spoke;
+      set("unlock", spoke ? "ok" : "fail", spoke ? `allowed after ${trigger}` : `still blocked after ${trigger}`);
+    }
+    if (!spoke) { prompt("❌ Not allowed to talk – tap the unlock button"); busy = false; return; }
+    prompt("🎙 Speak now");
+    const res = await listenOnce({ tag: "round" });
+    if (!res.alts) {
+      prompt("Heard nothing – squeeze to try again");
+      set("loop", "warn", "heard nothing (" + (res.error || "ended") + ")");
+      busy = false;
+      return;
+    }
+    prompt("🔊 Answering…");
+    const ok = await speak("You said: " + res.alts[0]);
+    rounds += ok ? 1 : 0;
+    set("loop", ok ? "ok" : "fail", ok ? `round ${rounds}: heard "${res.alts[0]}" and answered` : `heard "${res.alts[0]}" but couldn't answer`);
+    if (armed && audio.paused) audio.play().catch((e) => log("re-arm failed: " + e.name));
+    prompt("Squeeze again for another round");
+    busy = false;
+  }
+
+  function onSqueeze(action) {
+    presses++;
+    set("press", "ok", `received "${action}" (${presses}×)`);
+    if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
+    if (audio.paused) audio.play().catch(() => {});
+    round("AirPods squeeze");
+  }
+
+  $("btn-unlock").addEventListener("click", () => {
+    log("unlock button tapped");
+    // iOS wants speech and audio started directly inside the tap, so start both before any waiting.
+    if (!armed) {
+      arm("after tap").then((a) => set("autoArm", a.ok ? "warn" : "fail", a.ok ? "needed a tap: " + a.why : a.why));
+    }
+    round("tap");
+  });
+
+  // ---------- start ----------
+  const standalone = window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+  set("mode", standalone ? "ok" : "warn", standalone ? "home-screen app" : "Safari tab – please open from the home screen");
+  setTimeout(async () => {
+    const a = await arm("no tap");
+    set("autoArm", a.ok ? "ok" : "fail", a.why);
+    if (a.ok) {
+      set("press", "wait", "squeeze an AirPods stem once – don't touch the screen");
+      prompt("Squeeze your AirPods");
+    } else {
+      set("press", "idle", "needs a tap first");
+      prompt("Tap the unlock button below");
+    }
+  }, 600);
+
+  // ---------- name tester ----------
+  let tries = 0, hits = 0, nameBusy = false;
   const norm = (s) => s.toLowerCase().replace(/[^a-z' ]+/g, " ").replace(/\s+/g, " ").trim();
-  function acceptedWords() {
-    return [$("name").value, ...$("variants").value.split(",")].map(norm).filter(Boolean);
-  }
-  function matches(alt) {
-    const text = " " + norm(alt) + " ";
-    return acceptedWords().some((w) => text.includes(" " + w + " "));
-  }
-  function updatePrompt() { $("namePrompt").textContent = `Say: "Thank you, ${$("name").value.trim() || "…"}"`; }
-  $("name").addEventListener("input", updatePrompt);
+  const acceptedWords = () => [$("name").value, ...$("variants").value.split(",")].map(norm).filter(Boolean);
+  const matches = (alt) => { const t = " " + norm(alt) + " "; return acceptedWords().some((w) => t.includes(" " + w + " ")); };
+  const updateNamePrompt = () => { $("namePrompt").textContent = `Say: "Thank you, ${$("name").value.trim() || "…"}"`; };
+  $("name").addEventListener("input", updateNamePrompt);
 
   $("btn-name").addEventListener("click", async () => {
-    if (busy) return;
-    busy = true;
-    const lang = $("lang").value;
-    const name = $("name").value.trim();
+    if (nameBusy || busy) return;
+    nameBusy = true;
+    document.activeElement && document.activeElement.blur();
+    const lang = $("lang").value, name = $("name").value.trim();
     $("namePrompt").textContent = "Wait…";
-    const res = await listenOnce({ lang, onStart: () => { $("namePrompt").textContent = "🎙 Speak now"; } });
-    busy = false;
-    updatePrompt();
-    if (!res.alts) {
-      log(`name test (${name}): nothing heard (${res.error || "ended"})`);
-      return;
-    }
+    const res = await listenOnce({ lang, tag: "name", onStart: () => { $("namePrompt").textContent = "🎙 Speak now"; } });
+    nameBusy = false;
+    updateNamePrompt();
+    if (!res.alts) { log(`name test (${name}): nothing heard (${res.error || "ended"})`); return; }
     tries++;
     const ok = res.alts.some(matches);
     if (ok) hits++;
     const li = document.createElement("li");
     li.textContent = `${ok ? "✅" : "❌"} ${res.alts.join("  |  ")}`;
     $("heard").prepend(li);
-    log(`heard [${name}, ${lang}]: ${res.alts.join(" | ")}`);
     set("name", hits / tries >= 0.8 ? "ok" : "warn", `${name}: ${hits} of ${tries} tries`);
   });
-
   $("btn-reset").addEventListener("click", () => {
-    tries = 0; hits = 0;
-    $("heard").innerHTML = "";
+    tries = 0; hits = 0; $("heard").innerHTML = "";
     set("name", "idle", `${$("name").value.trim()}: 0 of 0 tries`);
   });
 
   // ---------- results ----------
   $("btn-copy").addEventListener("click", async () => {
     const text = [
-      "Voice test v2 results",
+      "Voice test v3 results",
       `Device: ${navigator.userAgent}`,
       ...Object.entries(results).map(([k, v]) => `${k}: ${v.status}${v.detail ? " – " + v.detail : ""}`),
       "--- heard ---",
@@ -236,12 +289,8 @@
       "--- log ---",
       ...logLines
     ].join("\n");
-    try {
-      await navigator.clipboard.writeText(text);
-      $("btn-copy").textContent = "Copied ✓";
-    } catch (_) {
-      $("btn-copy").textContent = "Copy failed – screenshot instead";
-    }
+    try { await navigator.clipboard.writeText(text); $("btn-copy").textContent = "Copied ✓"; }
+    catch (_) { $("btn-copy").textContent = "Copy failed – screenshot instead"; }
     setTimeout(() => ($("btn-copy").textContent = "Copy results"), 2500);
   });
 })();
